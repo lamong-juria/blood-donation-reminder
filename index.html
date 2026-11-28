@@ -51,7 +51,7 @@
     <div class="hint">ใช้จับคู่กับข้อมูลการบริจาคและผลตรวจคัดกรองของท่าน ระบบแปลงเป็นรหัสเข้ารหัสทันที ไม่เก็บเลขบัตรจริง</div>
 
     <button id="submit" disabled>กำลังเชื่อมต่อ LINE…</button>
-    <button id="historyBtn" class="secondary" disabled>เช็คผลตรวจ / ประวัติ</button>
+    <button id="historyBtn" class="secondary hidden" disabled>เช็คผลตรวจ / ประวัติ</button>
     <div class="err" id="err"></div>
   </div>
 
@@ -125,10 +125,25 @@ async function main() {
     if (!$('name').value) $('name').value = profile.displayName || '';
     $('submit').disabled = false;
     $('submit').textContent = 'ลงทะเบียน';
-    $('historyBtn').disabled = false;
+    refreshHistoryBtn();   // ไม่ต้องรอ แสดงปุ่มเช็คผลเมื่อผูกบัญชีกับเลขบัตรแล้วเท่านั้น
   } catch (e) {
     $('err').textContent = 'เชื่อมต่อ LINE ไม่สำเร็จ: ' + e.message;
     $('submit').textContent = 'เชื่อมต่อไม่ได้';
+  }
+}
+
+/* ซ่อนปุ่มเช็คผลตรวจไว้ก่อน แสดงเมื่อเซิร์ฟเวอร์ยืนยันว่าบัญชีนี้ผูกเลขบัตรแล้ว (ถ้าเรียกไม่สำเร็จ ปุ่มยังซ่อน) */
+function setHistoryBtn(visible) {
+  $('historyBtn').classList.toggle('hidden', !visible);
+  $('historyBtn').disabled = !visible;
+}
+
+async function refreshHistoryBtn() {
+  try {
+    const data = await callApi({ action: 'status', accessToken: liff.getAccessToken() });
+    if (data.ok && data.registered) setHistoryBtn(true);
+  } catch (e) {
+    console.warn('status failed: ' + (e && e.message));
   }
 }
 
@@ -170,12 +185,13 @@ $('submit').addEventListener('click', async () => {
       $('doneMsg').textContent = 'ยังไม่พบประวัติการบริจาคของท่านในระบบโรงพยาบาล หากเลขบัตรถูกต้อง ระบบจะผูกข้อมูลให้อัตโนมัติเมื่อมีข้อมูลนำเข้า';
       $('doneDate').textContent = '';
     }
+    setHistoryBtn(true);   // ผูกบัญชีแล้ว แสดงปุ่มเช็คผลเมื่อกลับมาหน้าฟอร์ม
     show('doneView');
     sendRegisteredMessage();   // ไม่ต้องรอ ไม่กระทบหน้าสำเร็จ
   } catch (e) {
     $('err').textContent = 'เกิดข้อผิดพลาด: ' + e.message;
     $('submit').disabled = false;
-    $('historyBtn').disabled = false;
+    $('historyBtn').disabled = $('historyBtn').classList.contains('hidden');
     $('submit').textContent = 'ลงทะเบียน';
   }
 });
