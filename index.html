@@ -16,7 +16,7 @@
   .card { max-width:440px; margin:0 auto; background:var(--card); border-radius:16px;
           padding:24px; box-shadow:0 2px 12px rgba(0,0,0,.08); }
   h1 { font-size:1.35rem; margin:0 0 4px; color:var(--red); }
-  p.sub { margin:0 0 20px; color:var(--muted); font-size:.95rem; }
+  p.sub { margin:0 0 20px; color:var(--muted); font-size:.95rem; line-height:1.5; }
   label { display:block; font-weight:600; margin:16px 0 6px; }
   input { width:100%; padding:12px; font-size:1rem; border:1px solid var(--line);
           border-radius:10px; background:transparent; color:inherit; }
@@ -35,25 +35,20 @@
   .item.abn { border-color:var(--red); }
   .item .d { font-weight:700; }
   .item .t { margin-top:4px; line-height:1.5; }
-  .note { color:var(--muted); font-size:.85rem; margin-top:12px; line-height:1.5; }
 </style>
 </head>
 <body>
 <div class="card">
   <div id="formView">
     <h1>🩸 ลงทะเบียนผู้บริจาคเลือด</h1>
-    <p class="sub">กรอกข้อมูลและวันที่บริจาคล่าสุด แล้วเราจะเตือนผ่าน LINE เมื่อครบ 3 เดือน</p>
+    <p class="sub">กรอกชื่อและเลขบัตรประชาชน เพื่อผูกบัญชี LINE กับข้อมูลการบริจาคของโรงพยาบาล แล้วเราจะเตือนผ่าน LINE เมื่อครบกำหนด</p>
 
     <label for="name">ชื่อ</label>
     <input id="name" autocomplete="name" placeholder="ชื่อ-นามสกุล">
 
     <label for="idNumber">เลขบัตรประชาชน 13 หลัก</label>
     <input id="idNumber" inputmode="numeric" autocomplete="off" maxlength="17" placeholder="เลขบัตรประชาชน">
-    <div class="hint">ใช้จับคู่กับผลตรวจคัดกรองของท่าน ระบบแปลงเป็นรหัสเข้ารหัสทันที ไม่เก็บเลขบัตรจริง</div>
-
-    <label for="date">วันที่บริจาคเลือดล่าสุด</label>
-    <input id="date" type="date">
-    <div class="hint">ยังไม่เคยบริจาค? เลือกวันนี้ได้เลย ระบบจะนับ 3 เดือนจากวันที่เลือก</div>
+    <div class="hint">ใช้จับคู่กับข้อมูลการบริจาคและผลตรวจคัดกรองของท่าน ระบบแปลงเป็นรหัสเข้ารหัสทันที ไม่เก็บเลขบัตรจริง</div>
 
     <button id="submit" disabled>กำลังเชื่อมต่อ LINE…</button>
     <button id="historyBtn" class="secondary" disabled>เช็คผลตรวจ / ประวัติ</button>
@@ -71,9 +66,8 @@
   <div id="doneView" class="ok hidden">
     <div class="big">✅</div>
     <h1>ลงทะเบียนสำเร็จ</h1>
-    <p class="sub">ระบบบันทึกข้อมูลของคุณแล้ว</p>
-    <p>ครบกำหนดบริจาคครั้งต่อไป</p>
-    <p class="due" id="dueText"></p>
+    <p class="sub" id="doneMsg"></p>
+    <p class="due" id="doneDate"></p>
     <button id="closeBtn">ปิดหน้านี้</button>
   </div>
 </div>
@@ -95,11 +89,9 @@ function thaiDate(d) {
   return d.getDate() + ' ' + THAI_MONTHS[d.getMonth()] + ' ' + (d.getFullYear() + 543);
 }
 
-function todayISO() {
-  const d = new Date();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return d.getFullYear() + '-' + m + '-' + day;
+function isoToDate(s) {
+  const [y, m, d] = String(s).split('-').map(Number);
+  return new Date(y, m - 1, d);
 }
 
 /* เลขบัตรประชาชนไทย 13 หลัก ตรวจหลักตรวจสอบ (อัลกอริทึมเดียวกับ lis_validThaiId_ ฝั่งสคริปต์) */
@@ -126,8 +118,6 @@ function show(view) {
 }
 
 async function main() {
-  $('date').max = todayISO();
-  $('date').value = todayISO();
   try {
     await liff.init({ liffId: LIFF_ID });
     if (!liff.isLoggedIn()) { liff.login(); return; }
@@ -142,16 +132,24 @@ async function main() {
   }
 }
 
+/* ส่งข้อความ "ลงทะเบียนแล้ว" เข้าแชท OA ในนามผู้ใช้ เพื่อให้บอทตอบผลล่าสุดด้วย reply (ไม่ใช่ push)
+   ต้องเปิด scope chat_message.write ใน LIFF app และเปิดในแอป LINE เท่านั้น ถ้าส่งไม่ได้ให้ข้ามไปโดยไม่ขัดขวางหน้าสำเร็จ */
+async function sendRegisteredMessage() {
+  try {
+    if (!liff.isInClient()) return;
+    await liff.sendMessages([{ type: 'text', text: 'ลงทะเบียนแล้ว' }]);
+  } catch (e) {
+    console.warn('sendMessages failed: ' + (e && e.message));
+  }
+}
+
 $('submit').addEventListener('click', async () => {
   const name = $('name').value.trim();
-  const date = $('date').value;
   const idNumber = $('idNumber').value.replace(/\D/g, '');
   $('err').textContent = '';
   if (!name) { $('err').textContent = 'กรุณากรอกชื่อ'; return; }
   if (!idNumber) { $('err').textContent = 'กรุณากรอกเลขบัตรประชาชน'; return; }
   if (!validThaiId(idNumber)) { $('err').textContent = 'เลขบัตรประชาชนไม่ถูกต้อง'; return; }
-  if (!date) { $('err').textContent = 'กรุณาเลือกวันที่บริจาคล่าสุด'; return; }
-  if (date > todayISO()) { $('err').textContent = 'วันที่ต้องไม่เป็นอนาคต'; return; }
 
   $('submit').disabled = true;
   $('historyBtn').disabled = true;
@@ -160,16 +158,20 @@ $('submit').addEventListener('click', async () => {
     const data = await callApi({
       action: 'register',
       accessToken: liff.getAccessToken(),
-      name, date, idNumber
+      name, idNumber
     });
     if (!data.ok) throw new Error(data.error || 'บันทึกไม่สำเร็จ');
 
     $('idNumber').value = '';   // ไม่ค้างเลขบัตรในหน้าเว็บ
-    const [y, m, d] = date.split('-').map(Number);
-    const due = new Date(y, m - 1, d);
-    due.setMonth(due.getMonth() + 3);
-    $('dueText').textContent = thaiDate(due);
+    if (data.matched) {
+      $('doneMsg').textContent = 'ผูกบัญชี LINE กับข้อมูลการบริจาคของโรงพยาบาลแล้ว บริจาคล่าสุดวันที่';
+      $('doneDate').textContent = thaiDate(isoToDate(data.last));
+    } else {
+      $('doneMsg').textContent = 'ยังไม่พบประวัติการบริจาคของท่านในระบบโรงพยาบาล หากเลขบัตรถูกต้อง ระบบจะผูกข้อมูลให้อัตโนมัติเมื่อมีข้อมูลนำเข้า';
+      $('doneDate').textContent = '';
+    }
     show('doneView');
+    sendRegisteredMessage();   // ไม่ต้องรอ ไม่กระทบหน้าสำเร็จ
   } catch (e) {
     $('err').textContent = 'เกิดข้อผิดพลาด: ' + e.message;
     $('submit').disabled = false;
@@ -190,12 +192,11 @@ function renderHistory(data) {
     return;
   }
   data.items.forEach(it => {
-    const [y, m, d] = it.date.split('-').map(Number);
     const box = document.createElement('div');
     box.className = 'item' + (it.state === 'ABNORMAL' ? ' abn' : '');
     const dt = document.createElement('div');
     dt.className = 'd';
-    dt.textContent = 'บริจาควันที่ ' + thaiDate(new Date(y, m - 1, d));
+    dt.textContent = 'บริจาควันที่ ' + thaiDate(isoToDate(it.date));
     const tx = document.createElement('div');
     tx.className = 't';
     tx.textContent = it.state === 'NORMAL' ? MSG_NORMAL : (it.state === 'ABNORMAL' ? MSG_ABNORMAL : MSG_PENDING);
