@@ -24,35 +24,54 @@
   .hint { color:var(--muted); font-size:.85rem; margin-top:4px; }
   button { width:100%; margin-top:24px; padding:14px; font-size:1.05rem; font-weight:600;
            border:0; border-radius:10px; background:var(--red); color:#fff; cursor:pointer; }
+  button.secondary { background:transparent; color:var(--red); border:1px solid var(--red); margin-top:12px; }
   button:disabled { opacity:.6; cursor:default; }
   .err { color:var(--red); margin-top:12px; min-height:1.2em; font-size:.9rem; }
   .hidden { display:none; }
   .ok { text-align:center; }
   .ok .big { font-size:3rem; }
   .due { font-size:1.2rem; font-weight:700; color:var(--red); }
+  .item { border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-top:12px; }
+  .item.abn { border-color:var(--red); }
+  .item .d { font-weight:700; }
+  .item .t { margin-top:4px; line-height:1.5; }
+  .note { color:var(--muted); font-size:.85rem; margin-top:12px; line-height:1.5; }
 </style>
 </head>
 <body>
 <div class="card">
   <div id="formView">
     <h1>🩸 ลงทะเบียนผู้บริจาคเลือด</h1>
-    <p class="sub">กรอกวันที่บริจาคล่าสุด แล้วเราจะเตือนผ่าน LINE เมื่อครบ 3 เดือน</p>
+    <p class="sub">กรอกข้อมูลและวันที่บริจาคล่าสุด แล้วเราจะเตือนผ่าน LINE เมื่อครบ 3 เดือน</p>
 
     <label for="name">ชื่อ</label>
     <input id="name" autocomplete="name" placeholder="ชื่อ-นามสกุล">
+
+    <label for="idNumber">เลขบัตรประชาชน 13 หลัก</label>
+    <input id="idNumber" inputmode="numeric" autocomplete="off" maxlength="17" placeholder="เลขบัตรประชาชน">
+    <div class="hint">ใช้จับคู่กับผลตรวจคัดกรองของท่าน ระบบแปลงเป็นรหัสเข้ารหัสทันที ไม่เก็บเลขบัตรจริง</div>
 
     <label for="date">วันที่บริจาคเลือดล่าสุด</label>
     <input id="date" type="date">
     <div class="hint">ยังไม่เคยบริจาค? เลือกวันนี้ได้เลย ระบบจะนับ 3 เดือนจากวันที่เลือก</div>
 
     <button id="submit" disabled>กำลังเชื่อมต่อ LINE…</button>
+    <button id="historyBtn" class="secondary" disabled>เช็คผลตรวจ / ประวัติ</button>
     <div class="err" id="err"></div>
+  </div>
+
+  <div id="historyView" class="hidden">
+    <h1>🩸 ผลตรวจ / ประวัติ</h1>
+    <p class="sub">แสดงเป็นผลรวมของชุดการตรวจ NAT และ Sero ไม่แสดงรายการตรวจแยก</p>
+    <div id="historyList"></div>
+    <div class="err" id="hErr"></div>
+    <button id="backBtn" class="secondary">กลับ</button>
   </div>
 
   <div id="doneView" class="ok hidden">
     <div class="big">✅</div>
     <h1>ลงทะเบียนสำเร็จ</h1>
-    <p class="sub">เราส่งข้อความยืนยันไปที่ LINE ของคุณแล้ว</p>
+    <p class="sub">ระบบบันทึกข้อมูลของคุณแล้ว</p>
     <p>ครบกำหนดบริจาคครั้งต่อไป</p>
     <p class="due" id="dueText"></p>
     <button id="closeBtn">ปิดหน้านี้</button>
@@ -68,6 +87,10 @@ const LIFF_ID = '2011960168-YKsEPRtr';            // เช่น 1234567890-AbC
 const $ = id => document.getElementById(id);
 const THAI_MONTHS = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
 
+const MSG_NORMAL = 'ผลการส่งตรวจคัดกรองตัวอย่างโลหิตของท่านปกติ';
+const MSG_ABNORMAL = 'ผลการส่งตรวจคัดกรองตัวอย่างโลหิตของท่านพบความผิดปกติ กรุณารอรับหนังสือแจ้งอย่างเป็นทางการจากโรงพยาบาล แล้วปรึกษาแพทย์ที่โรงพยาบาลที่ท่านสะดวก เพื่อยืนยันผลการตรวจอีกครั้ง เนื่องจากเป็นการตรวจคัดกรองจึงยังไม่ใช่การวินิจฉัยโรค';
+const MSG_PENDING = 'ยังไม่มีผลตรวจที่พร้อมแสดง';
+
 function thaiDate(d) {
   return d.getDate() + ' ' + THAI_MONTHS[d.getMonth()] + ' ' + (d.getFullYear() + 543);
 }
@@ -77,6 +100,29 @@ function todayISO() {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return d.getFullYear() + '-' + m + '-' + day;
+}
+
+/* เลขบัตรประชาชนไทย 13 หลัก ตรวจหลักตรวจสอบ (อัลกอริทึมเดียวกับ lis_validThaiId_ ฝั่งสคริปต์) */
+function validThaiId(raw) {
+  const d = String(raw || '').replace(/\D/g, '');
+  if (d.length !== 13) return false;
+  let s = 0;
+  for (let i = 0; i < 12; i++) s += +d[i] * (13 - i);
+  return (11 - (s % 11)) % 10 === +d[12];
+}
+
+async function callApi(payload) {
+  // ใช้ text/plain เพื่อเลี่ยง CORS preflight ของ Apps Script
+  const res = await fetch(API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(payload)
+  });
+  return res.json();
+}
+
+function show(view) {
+  ['formView', 'historyView', 'doneView'].forEach(v => $(v).classList.toggle('hidden', v !== view));
 }
 
 async function main() {
@@ -89,6 +135,7 @@ async function main() {
     if (!$('name').value) $('name').value = profile.displayName || '';
     $('submit').disabled = false;
     $('submit').textContent = 'ลงทะเบียน';
+    $('historyBtn').disabled = false;
   } catch (e) {
     $('err').textContent = 'เชื่อมต่อ LINE ไม่สำเร็จ: ' + e.message;
     $('submit').textContent = 'เชื่อมต่อไม่ได้';
@@ -98,39 +145,86 @@ async function main() {
 $('submit').addEventListener('click', async () => {
   const name = $('name').value.trim();
   const date = $('date').value;
+  const idNumber = $('idNumber').value.replace(/\D/g, '');
   $('err').textContent = '';
   if (!name) { $('err').textContent = 'กรุณากรอกชื่อ'; return; }
+  if (!idNumber) { $('err').textContent = 'กรุณากรอกเลขบัตรประชาชน'; return; }
+  if (!validThaiId(idNumber)) { $('err').textContent = 'เลขบัตรประชาชนไม่ถูกต้อง'; return; }
   if (!date) { $('err').textContent = 'กรุณาเลือกวันที่บริจาคล่าสุด'; return; }
   if (date > todayISO()) { $('err').textContent = 'วันที่ต้องไม่เป็นอนาคต'; return; }
 
   $('submit').disabled = true;
+  $('historyBtn').disabled = true;
   $('submit').textContent = 'กำลังบันทึก…';
   try {
-    // ใช้ text/plain เพื่อเลี่ยง CORS preflight ของ Apps Script
-    const res = await fetch(API_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({
-        action: 'register',
-        accessToken: liff.getAccessToken(),
-        name, date
-      })
+    const data = await callApi({
+      action: 'register',
+      accessToken: liff.getAccessToken(),
+      name, date, idNumber
     });
-    const data = await res.json();
     if (!data.ok) throw new Error(data.error || 'บันทึกไม่สำเร็จ');
 
+    $('idNumber').value = '';   // ไม่ค้างเลขบัตรในหน้าเว็บ
     const [y, m, d] = date.split('-').map(Number);
     const due = new Date(y, m - 1, d);
     due.setMonth(due.getMonth() + 3);
     $('dueText').textContent = thaiDate(due);
-    $('formView').classList.add('hidden');
-    $('doneView').classList.remove('hidden');
+    show('doneView');
   } catch (e) {
     $('err').textContent = 'เกิดข้อผิดพลาด: ' + e.message;
     $('submit').disabled = false;
+    $('historyBtn').disabled = false;
     $('submit').textContent = 'ลงทะเบียน';
   }
 });
+
+function renderHistory(data) {
+  const list = $('historyList');
+  list.textContent = '';
+  if (data.noId) {
+    $('hErr').textContent = 'ยังไม่มีเลขบัตรของท่านในระบบ กรุณากลับไปกรอกเลขบัตรและกดลงทะเบียนก่อน';
+    return;
+  }
+  if (!data.items.length) {
+    $('hErr').textContent = 'ยังไม่พบผลตรวจของท่านในระบบ';
+    return;
+  }
+  data.items.forEach(it => {
+    const [y, m, d] = it.date.split('-').map(Number);
+    const box = document.createElement('div');
+    box.className = 'item' + (it.state === 'ABNORMAL' ? ' abn' : '');
+    const dt = document.createElement('div');
+    dt.className = 'd';
+    dt.textContent = 'บริจาควันที่ ' + thaiDate(new Date(y, m - 1, d));
+    const tx = document.createElement('div');
+    tx.className = 't';
+    tx.textContent = it.state === 'NORMAL' ? MSG_NORMAL : (it.state === 'ABNORMAL' ? MSG_ABNORMAL : MSG_PENDING);
+    box.appendChild(dt);
+    box.appendChild(tx);
+    list.appendChild(box);
+  });
+}
+
+$('historyBtn').addEventListener('click', async () => {
+  $('err').textContent = '';
+  $('hErr').textContent = '';
+  $('historyList').textContent = '';
+  $('historyBtn').disabled = true;
+  $('historyBtn').textContent = 'กำลังโหลด…';
+  try {
+    const data = await callApi({ action: 'history', accessToken: liff.getAccessToken() });
+    if (!data.ok) throw new Error(data.error || 'โหลดไม่สำเร็จ');
+    renderHistory(data);
+    show('historyView');
+  } catch (e) {
+    $('err').textContent = 'เกิดข้อผิดพลาด: ' + e.message;
+  } finally {
+    $('historyBtn').disabled = false;
+    $('historyBtn').textContent = 'เช็คผลตรวจ / ประวัติ';
+  }
+});
+
+$('backBtn').addEventListener('click', () => show('formView'));
 
 $('closeBtn').addEventListener('click', () => {
   if (liff.isInClient()) liff.closeWindow(); else window.close();
