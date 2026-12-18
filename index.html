@@ -31,6 +31,7 @@
   .ok { text-align:center; }
   .ok .big { font-size:3rem; }
   .due { font-size:1.2rem; font-weight:700; color:var(--red); }
+  .donorno { font-size:1.05rem; font-weight:600; margin:8px 0 0; word-break:break-all; }
   .item { border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-top:12px; }
   .item.abn { border-color:var(--red); }
   .item .d { font-weight:700; }
@@ -68,6 +69,7 @@
     <h1>ลงทะเบียนสำเร็จ</h1>
     <p class="sub" id="doneMsg"></p>
     <p class="due" id="doneDate"></p>
+    <p class="donorno" id="doneNo"></p>
     <button id="closeBtn">ปิดหน้านี้</button>
   </div>
 </div>
@@ -84,6 +86,7 @@ const THAI_MONTHS = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.
 const MSG_NORMAL = 'ผลการส่งตรวจคัดกรองตัวอย่างโลหิตของท่านปกติ';
 const MSG_ABNORMAL = 'ผลการส่งตรวจคัดกรองตัวอย่างโลหิตของท่านพบความผิดปกติ กรุณารอรับหนังสือแจ้งอย่างเป็นทางการจากโรงพยาบาล แล้วปรึกษาแพทย์ที่โรงพยาบาลที่ท่านสะดวก เพื่อยืนยันผลการตรวจอีกครั้ง เนื่องจากเป็นการตรวจคัดกรองจึงยังไม่ใช่การวินิจฉัยโรค';
 const MSG_PENDING = 'ยังไม่มีผลตรวจที่พร้อมแสดง';
+const MSG_BUSY = 'ระบบขัดข้องหรือมีผู้ใช้งานจำนวนมาก กรุณารอสักครู่แล้วลองใหม่อีกครั้ง';
 
 function thaiDate(d) {
   return d.getDate() + ' ' + THAI_MONTHS[d.getMonth()] + ' ' + (d.getFullYear() + 543);
@@ -105,12 +108,26 @@ function validThaiId(raw) {
 
 async function callApi(payload) {
   // ใช้ text/plain เพื่อเลี่ยง CORS preflight ของ Apps Script
-  const res = await fetch(API_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(payload)
-  });
-  return res.json();
+  // เชื่อมต่อไม่ได้ หรือเซิร์ฟเวอร์ตอบกลับมาไม่ใช่ JSON (เช่น ระบบรับคำขอพร้อมกันเกินกำหนด) = แจ้งให้ลองใหม่
+  let res;
+  try {
+    res = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload)
+    });
+  } catch (e) {
+    throw new Error(MSG_BUSY);
+  }
+  try {
+    return await res.json();
+  } catch (e) {
+    throw new Error(MSG_BUSY);
+  }
+}
+
+function errText(e) {
+  return e && e.message === MSG_BUSY ? MSG_BUSY : 'เกิดข้อผิดพลาด: ' + (e && e.message);
 }
 
 function show(view) {
@@ -166,14 +183,16 @@ $('submit').addEventListener('click', async () => {
     if (data.matched) {
       $('doneMsg').textContent = 'ผูกบัญชี LINE กับข้อมูลการบริจาคของโรงพยาบาลแล้ว บริจาคล่าสุดวันที่';
       $('doneDate').textContent = thaiDate(isoToDate(data.last));
+      $('doneNo').textContent = data.donorNo ? 'หมายเลขประจำตัวผู้บริจาคโลหิต: ' + data.donorNo : '';
     } else {
       $('doneMsg').textContent = 'ยังไม่พบประวัติการบริจาคของท่านในระบบโรงพยาบาล หากเลขบัตรถูกต้อง ระบบจะผูกข้อมูลให้อัตโนมัติเมื่อมีข้อมูลนำเข้า';
       $('doneDate').textContent = '';
+      $('doneNo').textContent = '';
     }
     show('doneView');
     sendRegisteredMessage();   // ไม่ต้องรอ ไม่กระทบหน้าสำเร็จ
   } catch (e) {
-    $('err').textContent = 'เกิดข้อผิดพลาด: ' + e.message;
+    $('err').textContent = errText(e);
     $('submit').disabled = false;
     $('historyBtn').disabled = false;
     $('submit').textContent = 'ลงทะเบียน';
@@ -218,7 +237,7 @@ $('historyBtn').addEventListener('click', async () => {
     renderHistory(data);
     show('historyView');
   } catch (e) {
-    $('err').textContent = 'เกิดข้อผิดพลาด: ' + e.message;
+    $('err').textContent = errText(e);
   } finally {
     $('historyBtn').disabled = false;
     $('historyBtn').textContent = 'เช็คผลตรวจ / ประวัติ';
